@@ -15,6 +15,7 @@ This repo contains four ways to do it, from a few SQL views to a service that re
 - [Option 4: calculation service](#option-4-calculation-service-metadata-api--calculate)
 - [Results on the demo org](#results-on-the-demo-org)
 - [Load test](#load-test-1000-and-10000-contacts)
+- [Live test in Salesforce](#live-test-1000-records-created-in-salesforce)
 - [Limitations](#limitations)
 - [Cleanup](#cleanup)
 - [Troubleshooting](#troubleshooting)
@@ -62,7 +63,7 @@ scripts/
   refresh.sh <app>          Recalculate time-dependent formulas (Option 2)
 salesforce/                 Option 3: SFDX project (field, permission set, Apex)
 service/                    Option 4: Node service (see service/README.md)
-loadtest/                   Load test: run.sh, seed.sql, checks.sql, cleanup.sql, results
+loadtest/                   Load tests: run.sh, seed/checks/cleanup.sql (Postgres-only); sf_pre.sql, sf_compare.sql (live Salesforce)
 docs/
   sample-output.md          Output of scripts/verify.sh
   service-sample-output.md  Output of the service's APIs
@@ -131,7 +132,7 @@ insert into formula_calc.formula_def values ('contact', 'grand_name_f__c', 'varc
 select formula_calc.install('contact');
 ```
 
-**Tested** in rolled-back transactions: a parent rename, moving a contact to another account, deleting a contact, inserting a new account and contact, a two-level join, and the time refresh. **Not tested** against a live Heroku Connect sync. The triggers fire for any session that writes the tables, but a session with `session_replication_role = replica` skips them.
+**Tested** in rolled-back transactions: a parent rename, moving a contact to another account, deleting a contact, inserting a new account and contact, a two-level join, and the time refresh. **Also tested** against a live Heroku Connect sync (see the live test below). The triggers fire for any session that writes the tables, but a session with `session_replication_role = replica` skips them.
 
 If Heroku Connect rebuilds a table (for example after you recreate a mapping), the triggers on it can be lost. Run `select formula_calc.install('<object>')` again to restore them.
 
@@ -213,7 +214,42 @@ stale account name, and the synced minutes values are 3 hours old. 20 accounts a
 
 Timings include about 250 ms of network round trip per statement. Run the whole test, cleanup included, with `loadtest/run.sh <heroku-app> <sf-cli-org-alias> [contacts] [accounts]`, for example `loadtest/run.sh my-app my-org 10000 1000`. It seeds, runs the SQL checks (`checks.sql`), starts the service and checks it, then removes the test rows even if a step fails.
 At 10,000 contacts (1000 accounts, 200 renamed) every check also passed: stored tables 0 wrong, trigger updated 2000 of 2000 children in 1.0 s, time refresh of 10,041 rows in 0.4 s, service `/verify` in 4.2 s and `/calculate` for 10,000 IDs in 6.0 s, with 0 differences between the service and the stored tables. Details and the arithmetic behind the stale counts are in [loadtest/README.md](loadtest/README.md).
-It is not a live Heroku Connect sync and wasn't compared against Salesforce's own values.
+That test is Postgres-only (no live Heroku Connect sync); the section below is the live version.
+
+## Live test: 1000 records created in Salesforce
+This is the end-to-end version of the load test. The records are created in **Salesforce** (Bulk API), Heroku Connect syncs them down, and every approach is compared with **Salesforce's own formula values** (queried with `sf data query`). The org is a 5 MB dev edition, so this ran at 1000 contacts + 100 accounts, not 10,000.
+
+| Step | Result |
+|---|---|
+| Bulk insert 100 accounts + 1000 contacts in Salesforce | Done in about 35 s, 0 failures |
+| Heroku Connect sync into Postgres (demo plan) | All 1100 rows arrived after about 8 minutes |
+| Option 2 stored tables vs the base data, right after the sync | 0 wrong of 1000 |
+| Salesforce formula values vs the values Heroku Connect synced | 0 differences in account name and age days |
+| Salesforce formula values vs Option 2 stored tables | 0 differences in account name and age days |
+| Rename 20 accounts in Salesforce (Bulk upsert) | Reached Postgres after about 7.5 minutes |
+| After the rename: Heroku Connect's `acct_name_f__c` on the 200 child contacts vs Salesforce | **200 stale**: the child contacts' `SystemModstamp` doesn't change, so Heroku Connect never re-syncs them |
+| After the rename: Option 2 stored tables vs Salesforce | 0 differences (the trigger updated all 200 children when the account row arrived) |
+| After the rename: Option 1 drift report | 200 stale children found |
+| After the rename: Option 4 `/verify` on Contact | 201 stale on the cross-object formula (the 200 plus one stale demo contact), 0 on age days |
+| Minutes formula | Always stale in synced data and gets stale in Postgres between refreshes; Option 2 refresh and Option 4 recalculate it. Postgres minutes are not rounded, so they can differ from Salesforce by about 1 |
+| Cleanup | Records deleted in Salesforce (back to 41 contacts, 19 accounts); the delete then synced to Postgres |
+
+So the stale cross-object problem is reproduced with a real Salesforce change and Heroku Connect's real sync, and Options 1, 2 and 4 each caught or fixed it. Sync latency here is the demo plan's polling interval; paid plans poll faster.
+
+Scripts: `loadtest/sf_pre.sql` (checks right after the sync), `loadtest/sf_compare.sql` (compares a CSV of Salesforce formula values with Postgres). Steps to repeat it:
+```bash
+# 1. create the records (CSV of accounts with Customer_ID__c, then contacts that point at them)
+sf data import bulk -o <org> -s Account -f accounts.csv --wait 10
+sf data import bulk -o <org> -s Contact -f contacts.csv --wait 10
+# 2. wait until the rows appear in Postgres, then check
+psql "$DATABASE_URL" -f loadtest/sf_pre.sql
+# 3. ask Salesforce for its own formula values and compare
+sf data query -o <org> --result-format csv \
+  -q "SELECT Id, Acct_Name_F__c, Age_Days_F__c, Mins_Since_Created_F__c FROM Contact WHERE LastName LIKE 'SFLoad%'" > sf_formulas.csv
+psql "$DATABASE_URL" -v csv=$PWD/sf_formulas.csv -f loadtest/sf_compare.sql
+# 4. rename some accounts in Salesforce, wait for the sync, run step 3 again
+# 5. delete the records in Salesforce (sf data delete bulk)
+```
 
 ## Limitations
 - **Postgres only (Options 1, 2 and 4):** Salesforce screens and reports still show Salesforce's own value. If the value must be written back into Salesforce, use Option 3.

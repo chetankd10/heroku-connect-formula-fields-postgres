@@ -44,3 +44,6 @@ Same checks, 200 accounts renamed (2000 child contacts). Timings include about 2
 
 Stale account names 2801 = 1 existing + 1000 seeded + 2000 renamed - 200 overlap. After the test the database was back to 41 contacts and 19 accounts, and no LoadTest contacts exist in the Salesforce org.
 Raising the service's record cap from 5000 to 100,000 was needed for `/verify` to cover all 10,041 records.
+
+## Live test: 1000 records created in Salesforce
+See the [main README](../README.md#live-test-1000-records-created-in-salesforce). Scripts: `sf_pre.sql` and `sf_compare.sql`.
