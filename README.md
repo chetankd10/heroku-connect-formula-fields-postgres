@@ -28,25 +28,44 @@ On the demo app, `verify.sh` shows the contact whose account was renamed to
 "Pyramid Construction RENAMED" still carries the old name in `acct_name_f__c`,
 while `contact_calc` returns the new one.
 
-## Option 2: stored values, calculated in Postgres
-`sql/02_stored_formulas.sql` writes the calculated values into real tables
-(`formula_calc.account_formula`, `formula_calc.contact_formula`), so they can be
-indexed, joined and exported. They stay current without Heroku Connect noticing:
+## Option 2: stored values, config-driven
+`sql/02_stored_formulas.sql` is a small engine; `sql/03_demo_config.sql` is the config for
+this org. Formulas are rows in `formula_calc.formula_def`, and `formula_calc.install('<obj>')`
+builds the `formula_calc.<obj>_formula` table and the triggers. Run 02, then 03.
 
 | Formula type | What recalculates it |
 |---|---|
-| Same-object | Trigger on `salesforce.account` |
-| Cross-object | The same account trigger updates every child contact when the parent name changes |
-| Time-dependent | `formula_calc.refresh_time_formulas()`, run on a schedule |
+| Same-object | Trigger on the object's own table |
+| Cross-object (parent, or several levels) | Triggers on every joined table, e.g. an account change updates all its contacts |
+| Time-dependent | `formula_calc.refresh_time_formulas()` on a schedule |
 
-Schedule it with Heroku Scheduler, for example every 10 minutes:
+### Add a formula
+```sql
+-- 1. joins/aliases (only if it reads another object). r = the row itself.
+update formula_calc.formula_object set joins = joins || ' left join salesforce.account g on g.sfid = p.parentid' where obj = 'contact';
+insert into formula_calc.formula_dep values ('contact', 'g', 'account');   -- alias, table
+-- 2. the formula: Postgres type + SQL expression over the aliases
+insert into formula_calc.formula_def values ('contact', 'grand_name_f__c', 'varchar(1300)', 'upper(g.name)', false);
+-- 3. rebuild table, triggers and values
+select formula_calc.install('contact');
+```
+Set the last `formula_def` value to `true` for `TODAY()`/`NOW()` formulas.
+
+Schedule the time refresh, e.g. Heroku Scheduler every 10 minutes:
 `psql "$DATABASE_URL" -c "select formula_calc.refresh_time_formulas()"`
-(`scripts/refresh.sh <heroku-app>` runs it by hand). Time values are only as fresh
-as the schedule. Use `formula_calc.rebuild_all()` to backfill or repair.
+(`scripts/refresh.sh <heroku-app>` runs it by hand). Time values are only as fresh as
+the schedule. `formula_calc.rebuild_all()` backfills or repairs.
 
-The triggers only write to the `formula_calc` tables, never to the Heroku Connect
-tables, so nothing syncs back to Salesforce. Pick Option 1 (views) for always-fresh
-values, Option 2 when you need stored, indexable columns.
+The triggers only write to `formula_calc` tables, never to the Heroku Connect tables, so
+nothing syncs back to Salesforce. Pick Option 1 (views) for always-fresh values, Option 2
+for stored, indexable columns.
+
+Tested (in rolled-back transactions): parent rename, moving a contact to another account,
+deleting a contact, inserting a new account and contact, a two-level join, and the time refresh.
+Not tested against a live Heroku Connect sync; the triggers fire for any session that
+writes the tables, but a session using `session_replication_role = replica` would skip them.
+A formula that reads child records (roll-up) needs a trigger on the child table; add the
+child table as a dep and join to it.
 
 ## Sample output
 See [docs/sample-output.md](docs/sample-output.md).

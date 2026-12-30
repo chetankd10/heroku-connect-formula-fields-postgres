@@ -1,130 +1,130 @@
--- Stored (materialised) formula values, calculated inside Postgres.
--- Unlike the views in 01_formula_views.sql, values are written to real tables
--- (so they can be indexed, joined and exported) and kept current by:
---   * triggers on the Heroku Connect tables  -> same-object and cross-object
---   * formula_calc.refresh_time_formulas()   -> time-dependent (run on a schedule)
--- Nothing is written to the Heroku Connect tables themselves, so nothing syncs
--- back to Salesforce.
+-- Config-driven stored formula engine. Formulas are rows in formula_calc.formula_def;
+-- install(obj) builds the table + triggers, so adding a formula needs no new trigger code.
+--
+--   formula_object  one row per Salesforce object with formulas (table in schema salesforce)
+--                   joins = SQL join clauses after "from salesforce.<obj> r" (parents, grandparents...)
+--   formula_dep     every joined table whose changes must recalculate the object,
+--                   as (alias used in joins, table name)
+--   formula_def     one row per formula column: Postgres type + SQL expression using the
+--                   aliases (r = the row itself). time_dependent = true => recalculated by
+--                   formula_calc.refresh_time_formulas() on a schedule.
+-- Nothing is written to the Heroku Connect tables, so nothing syncs back to Salesforce.
 
 create schema if not exists formula_calc;
 
-create table if not exists formula_calc.account_formula (
-  account_id      integer primary key,   -- salesforce.account.id
-  sfid            varchar(18),
-  name_len_f__c   double precision,      -- same-object: LEN(Name)
-  calculated_at   timestamptz not null default now()
+-- Remove the earlier hard-coded version if present.
+drop trigger  if exists formula_calc_contact on salesforce.contact;
+drop trigger  if exists formula_calc_account on salesforce.account;
+drop function if exists formula_calc.trg_contact();
+drop function if exists formula_calc.trg_account();
+drop function if exists formula_calc.upsert_contact(integer);
+drop table    if exists formula_calc.contact_formula, formula_calc.account_formula;
+
+create table if not exists formula_calc.formula_object (
+  obj    text primary key,
+  joins  text not null default ''
+);
+create table if not exists formula_calc.formula_dep (
+  obj        text not null references formula_calc.formula_object,
+  alias      text not null,
+  dep_table  text not null,
+  primary key (obj, alias)
+);
+create table if not exists formula_calc.formula_def (
+  obj             text not null references formula_calc.formula_object,
+  col             text not null,
+  sqltype         text not null,
+  expr            text not null,
+  time_dependent  boolean not null default false,
+  primary key (obj, col)
 );
 
-create table if not exists formula_calc.contact_formula (
-  contact_id               integer primary key,  -- salesforce.contact.id
-  sfid                     varchar(18),
-  accountid                varchar(18),
-  acct_name_f__c           varchar(1300),        -- cross-object: Account.Name
-  age_days_f__c            double precision,     -- time-dependent: TODAY() - created
-  mins_since_created_f__c  double precision,     -- time-dependent: NOW() - created
-  calculated_at            timestamptz not null default now()
-);
-create index if not exists contact_formula_accountid_idx on formula_calc.contact_formula (accountid);
-create index if not exists contact_formula_sfid_idx on formula_calc.contact_formula (sfid);
-
--- Calculate one contact row from base fields.
-create or replace function formula_calc.upsert_contact(p_id integer) returns void
-language sql as $$
-  insert into formula_calc.contact_formula
-    (contact_id, sfid, accountid, acct_name_f__c, age_days_f__c, mins_since_created_f__c, calculated_at)
-  select c.id, c.sfid, c.accountid, a.name,
-         ((now() at time zone 'utc')::date - c.createddate::date)::double precision,
-         extract(epoch from ((now() at time zone 'utc') - c.createddate)) / 60.0,
-         now()
-  from salesforce.contact c
-  left join salesforce.account a on a.sfid = c.accountid
-  where c.id = p_id
-  on conflict (contact_id) do update set
-    sfid = excluded.sfid, accountid = excluded.accountid,
-    acct_name_f__c = excluded.acct_name_f__c,
-    age_days_f__c = excluded.age_days_f__c,
-    mins_since_created_f__c = excluded.mins_since_created_f__c,
-    calculated_at = excluded.calculated_at;
-$$;
-
--- Contact trigger: recalculate the row whenever Heroku Connect (or an app) writes it.
-create or replace function formula_calc.trg_contact() returns trigger
-language plpgsql as $$
+-- Recalculate rows of one object. p_filter is a WHERE clause over the aliases.
+create or replace function formula_calc.rebuild(p_obj text, p_filter text default 'true')
+returns bigint language plpgsql as $$
+declare
+  v_joins text; v_sel text; v_cols text; v_sets text; n bigint;
 begin
-  if tg_op = 'DELETE' then
-    delete from formula_calc.contact_formula where contact_id = old.id;
-    return old;
-  end if;
-  perform formula_calc.upsert_contact(new.id);
-  return new;
-end $$;
-
--- Account trigger: same-object value for the account, and cross-object value
--- for every child contact. This is the part Heroku Connect cannot do, because a
--- parent change never touches the child's SystemModstamp.
-create or replace function formula_calc.trg_account() returns trigger
-language plpgsql as $$
-begin
-  if tg_op = 'DELETE' then
-    delete from formula_calc.account_formula where account_id = old.id;
-    update formula_calc.contact_formula set acct_name_f__c = null, calculated_at = now()
-      where accountid = old.sfid;
-    return old;
-  end if;
-
-  insert into formula_calc.account_formula (account_id, sfid, name_len_f__c, calculated_at)
-  values (new.id, new.sfid, length(new.name), now())
-  on conflict (account_id) do update set
-    sfid = excluded.sfid, name_len_f__c = excluded.name_len_f__c, calculated_at = excluded.calculated_at;
-
-  if tg_op = 'INSERT' or new.name is distinct from old.name or new.sfid is distinct from old.sfid then
-    update formula_calc.contact_formula
-       set acct_name_f__c = new.name, calculated_at = now()
-     where accountid = new.sfid and new.sfid is not null;
-  end if;
-  return new;
-end $$;
-
-drop trigger if exists formula_calc_contact on salesforce.contact;
-create trigger formula_calc_contact
-  after insert or update or delete on salesforce.contact
-  for each row execute function formula_calc.trg_contact();
-
-drop trigger if exists formula_calc_account on salesforce.account;
-create trigger formula_calc_account
-  after insert or update or delete on salesforce.account
-  for each row execute function formula_calc.trg_account();
-
--- Time-dependent formulas: no row changes, so recalculate on a schedule.
--- Only touches the two time columns. Returns the number of rows updated.
-create or replace function formula_calc.refresh_time_formulas() returns bigint
-language plpgsql as $$
-declare n bigint;
-begin
-  update formula_calc.contact_formula f set
-    age_days_f__c = ((now() at time zone 'utc')::date - c.createddate::date)::double precision,
-    mins_since_created_f__c = extract(epoch from ((now() at time zone 'utc') - c.createddate)) / 60.0,
-    calculated_at = now()
-  from salesforce.contact c
-  where c.id = f.contact_id;
+  select joins into v_joins from formula_calc.formula_object where obj = p_obj;
+  if not found then raise exception 'unknown formula object %', p_obj; end if;
+  select string_agg(format('(%s)::%s', expr, sqltype), ', ' order by col),
+         string_agg(format('%I', col), ', ' order by col),
+         string_agg(format('%1$I = excluded.%1$I', col), ', ' order by col)
+    into v_sel, v_cols, v_sets
+    from formula_calc.formula_def where obj = p_obj;
+  execute format(
+    'insert into formula_calc.%1$I (row_id, sfid, calculated_at, %2$s)
+       select r.id, r.sfid, now(), %3$s from salesforce.%4$I r %5$s where %6$s
+     on conflict (row_id) do update set sfid = excluded.sfid,
+       calculated_at = excluded.calculated_at, %7$s',
+    p_obj || '_formula', v_cols, v_sel, p_obj, v_joins, p_filter, v_sets);
   get diagnostics n = row_count;
   return n;
 end $$;
 
--- Full backfill / repair. Safe to re-run.
-create or replace function formula_calc.rebuild_all() returns void
+-- Generic trigger. Args: object name, alias that this table plays ('r' = the row itself).
+create or replace function formula_calc.trg() returns trigger
 language plpgsql as $$
+declare v_obj text := tg_argv[0]; v_alias text := tg_argv[1]; v_id integer;
 begin
-  insert into formula_calc.account_formula (account_id, sfid, name_len_f__c, calculated_at)
-  select id, sfid, length(name), now() from salesforce.account
-  on conflict (account_id) do update set
-    sfid = excluded.sfid, name_len_f__c = excluded.name_len_f__c, calculated_at = excluded.calculated_at;
-  delete from formula_calc.account_formula f
-   where not exists (select 1 from salesforce.account a where a.id = f.account_id);
-
-  perform formula_calc.upsert_contact(id) from salesforce.contact;
-  delete from formula_calc.contact_formula f
-   where not exists (select 1 from salesforce.contact c where c.id = f.contact_id);
+  if tg_op = 'DELETE' then v_id := old.id; else v_id := new.id; end if;
+  if v_alias = 'r' and tg_op = 'DELETE' then
+    execute format('delete from formula_calc.%I where row_id = $1', v_obj || '_formula') using v_id;
+  else
+    perform formula_calc.rebuild(v_obj, format('%I.id = %s', v_alias, v_id));
+  end if;
+  return null;
 end $$;
 
-select formula_calc.rebuild_all();
+-- Build the table and triggers for one object from its config, then backfill.
+create or replace function formula_calc.install(p_obj text) returns void
+language plpgsql as $$
+declare d record;
+begin
+  if not exists (select 1 from formula_calc.formula_def where obj = p_obj) then
+    raise exception 'no formulas configured for %', p_obj;
+  end if;
+  execute format('create table if not exists formula_calc.%I (
+      row_id integer primary key, sfid varchar(18),
+      calculated_at timestamptz not null default now())', p_obj || '_formula');
+  for d in select col, sqltype from formula_calc.formula_def where obj = p_obj loop
+    execute format('alter table formula_calc.%I add column if not exists %I %s',
+                   p_obj || '_formula', d.col, d.sqltype);
+  end loop;
+
+  execute format('drop trigger if exists %I on salesforce.%I', 'fc_' || p_obj || '_r', p_obj);
+  execute format('create trigger %I after insert or update or delete on salesforce.%I
+                  for each row execute function formula_calc.trg(%L, %L)',
+                 'fc_' || p_obj || '_r', p_obj, p_obj, 'r');
+  for d in select alias, dep_table from formula_calc.formula_dep where obj = p_obj loop
+    execute format('drop trigger if exists %I on salesforce.%I',
+                   'fc_' || p_obj || '_' || d.alias, d.dep_table);
+    execute format('create trigger %I after insert or update or delete on salesforce.%I
+                    for each row execute function formula_calc.trg(%L, %L)',
+                   'fc_' || p_obj || '_' || d.alias, d.dep_table, p_obj, d.alias);
+  end loop;
+  perform formula_calc.rebuild(p_obj);
+end $$;
+
+-- Time-dependent formulas: recalculate objects that have any. Returns rows updated.
+create or replace function formula_calc.refresh_time_formulas() returns bigint
+language plpgsql as $$
+declare o record; n bigint := 0;
+begin
+  for o in select distinct obj from formula_calc.formula_def where time_dependent loop
+    n := n + formula_calc.rebuild(o.obj);
+  end loop;
+  return n;
+end $$;
+
+-- Backfill / repair everything, including removing rows for deleted records.
+create or replace function formula_calc.rebuild_all() returns void
+language plpgsql as $$
+declare o record;
+begin
+  for o in select obj from formula_calc.formula_object loop
+    perform formula_calc.rebuild(o.obj);
+    execute format('delete from formula_calc.%1$I f where not exists
+      (select 1 from salesforce.%2$I r where r.id = f.row_id)', o.obj || '_formula', o.obj);
+  end loop;
+end $$;
