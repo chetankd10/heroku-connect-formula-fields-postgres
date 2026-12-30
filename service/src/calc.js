@@ -47,7 +47,7 @@ async function calculate(pool, { object, fields = ['*'], ids, limit = 100, debug
   if (!have.size) throw Object.assign(new Error('object is not synced to Postgres: ' + object), { status: 404 });
 
   const results = new Map(); const fieldInfo = {}; const dbg = [];
-  const cap = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 5000);
+  const cap = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 100000);
   for (const f of want) {
     const c = compile(f.formula, object, meta);
     fieldInfo[f.field] = { kind: c.kind, supported: c.supported, unsupported: c.unsupported };
@@ -80,7 +80,7 @@ async function calculate(pool, { object, fields = ['*'], ids, limit = 100, debug
 
 // Compare calculated vs the value Heroku Connect last synced
 async function verify(pool, object) {
-  const r = await calculate(pool, { object, fields: ['*'], limit: 5000 });
+  const r = await calculate(pool, { object, fields: ['*'], limit: 100000 });
   const summary = {};
   for (const [field, info] of Object.entries(r.fields)) summary[field] = { ...info, checked: 0, stale: 0, examples: [] };
   for (const rec of r.results) for (const [field, v] of Object.entries(rec.values)) {

@@ -14,7 +14,7 @@ This repo contains four ways to do it, from a few SQL views to a service that re
 - [Option 3: scheduled Apex](#option-3-scheduled-apex-in-salesforce)
 - [Option 4: calculation service](#option-4-calculation-service-metadata-api--calculate)
 - [Results on the demo org](#results-on-the-demo-org)
-- [Load test](#load-test-1000-contacts)
+- [Load test](#load-test-1000-and-10000-contacts)
 - [Limitations](#limitations)
 - [Cleanup](#cleanup)
 - [Troubleshooting](#troubleshooting)
@@ -194,7 +194,7 @@ The service supports field and relationship references (including multiple hops)
 
 See [docs/sample-output.md](docs/sample-output.md) and [docs/service-sample-output.md](docs/service-sample-output.md) for the full output. The calculated values were checked against the synced values and the formula definitions. They were not compared with what Salesforce itself calculates for the same records.
 
-## Load test (1000 contacts)
+## Load test (1000 and 10,000 contacts)
 `loadtest/` inserts 100 accounts and 1000 contacts, checks every option against them, then removes them.
 The rows are written the way Heroku Connect writes its own (`set xmlbinary = 'hex'`), so they are marked
 synced and are not queued for write-back: nothing reaches Salesforce. Every 10th contact is seeded with a
@@ -212,7 +212,7 @@ stale account name, and the synced minutes values are 3 hours old. 20 accounts a
 | Option 4 results vs Option 2 stored tables | 0 differing rows |
 
 Timings include about 250 ms of network round trip per statement. Run it with `loadtest/seed.sql`, then your checks, then `loadtest/cleanup.sql`.
-Details and the arithmetic behind the stale counts are in [loadtest/README.md](loadtest/README.md).
+At 10,000 contacts (1000 accounts, 200 renamed) every check also passed: stored tables 0 wrong, trigger updated 2000 of 2000 children in 1.0 s, time refresh of 10,041 rows in 0.4 s, service `/verify` in 4.2 s and `/calculate` for 10,000 IDs in 6.0 s, with 0 differences between the service and the stored tables. Details and the arithmetic behind the stale counts are in [loadtest/README.md](loadtest/README.md).
 It is not a live Heroku Connect sync and wasn't compared against Salesforce's own values.
 
 ## Limitations
