@@ -28,6 +28,26 @@ On the demo app, `verify.sh` shows the contact whose account was renamed to
 "Pyramid Construction RENAMED" still carries the old name in `acct_name_f__c`,
 while `contact_calc` returns the new one.
 
+## Option 2: stored values, calculated in Postgres
+`sql/02_stored_formulas.sql` writes the calculated values into real tables
+(`formula_calc.account_formula`, `formula_calc.contact_formula`), so they can be
+indexed, joined and exported. They stay current without Heroku Connect noticing:
+
+| Formula type | What recalculates it |
+|---|---|
+| Same-object | Trigger on `salesforce.account` |
+| Cross-object | The same account trigger updates every child contact when the parent name changes |
+| Time-dependent | `formula_calc.refresh_time_formulas()`, run on a schedule |
+
+Schedule it with Heroku Scheduler, for example every 10 minutes:
+`psql "$DATABASE_URL" -c "select formula_calc.refresh_time_formulas()"`
+(`scripts/refresh.sh <heroku-app>` runs it by hand). Time values are only as fresh
+as the schedule. Use `formula_calc.rebuild_all()` to backfill or repair.
+
+The triggers only write to the `formula_calc` tables, never to the Heroku Connect
+tables, so nothing syncs back to Salesforce. Pick Option 1 (views) for always-fresh
+values, Option 2 when you need stored, indexable columns.
+
 ## Sample output
 See [docs/sample-output.md](docs/sample-output.md).
 
