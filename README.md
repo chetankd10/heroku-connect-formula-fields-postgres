@@ -14,6 +14,7 @@ This repo contains four ways to do it, from a few SQL views to a service that re
 - [Option 3: scheduled Apex](#option-3-scheduled-apex-in-salesforce)
 - [Option 4: calculation service](#option-4-calculation-service-metadata-api--calculate)
 - [Results on the demo org](#results-on-the-demo-org)
+- [Load test](#load-test-1000-contacts)
 - [Limitations](#limitations)
 - [Cleanup](#cleanup)
 - [Troubleshooting](#troubleshooting)
@@ -61,6 +62,7 @@ scripts/
   refresh.sh <app>          Recalculate time-dependent formulas (Option 2)
 salesforce/                 Option 3: SFDX project (field, permission set, Apex)
 service/                    Option 4: Node service (see service/README.md)
+loadtest/                   1000-record load test (seed, cleanup, results)
 docs/
   sample-output.md          Output of scripts/verify.sh
   service-sample-output.md  Output of the service's APIs
@@ -191,6 +193,27 @@ The service supports field and relationship references (including multiple hops)
 | Time-dependent | `Contact.Age_Days_F__c` | All 41 matched, because the value is a whole day. |
 
 See [docs/sample-output.md](docs/sample-output.md) and [docs/service-sample-output.md](docs/service-sample-output.md) for the full output. The calculated values were checked against the synced values and the formula definitions. They were not compared with what Salesforce itself calculates for the same records.
+
+## Load test (1000 contacts)
+`loadtest/` inserts 100 accounts and 1000 contacts, checks every option against them, then removes them.
+The rows are written the way Heroku Connect writes its own (`set xmlbinary = 'hex'`), so they are marked
+synced and are not queued for write-back: nothing reaches Salesforce. Every 10th contact is seeded with a
+stale account name, and the synced minutes values are 3 hours old. 20 accounts are then renamed.
+
+| Check | Result |
+|---|---|
+| Seed 100 accounts + 1000 contacts with the Option 2 triggers running | About 3 seconds |
+| Option 2 stored tables vs the base data (1041 contacts) | 0 wrong |
+| Option 1 drift: stale account names / age days / minutes | 100 / 0 / 1000, as seeded |
+| Rename 20 accounts: child contacts updated by the trigger | 200 of 200, 0 mismatches |
+| `refresh_time_formulas()` over 1041 contacts | 1041 rows in one statement |
+| Option 4 `/verify` on Contact (1041 records x 3 formulas) | 2.4 s |
+| Option 4 `/calculate` for 1000 IDs x 3 formulas | 3.2 s |
+| Option 4 results vs Option 2 stored tables | 0 differing rows |
+
+Timings include about 250 ms of network round trip per statement. Run it with `loadtest/seed.sql`, then your checks, then `loadtest/cleanup.sql`.
+Details and the arithmetic behind the stale counts are in [loadtest/README.md](loadtest/README.md).
+It is not a live Heroku Connect sync and wasn't compared against Salesforce's own values.
 
 ## Limitations
 - **Postgres only (Options 1, 2 and 4):** Salesforce screens and reports still show Salesforce's own value. If the value must be written back into Salesforce, use Option 3.
