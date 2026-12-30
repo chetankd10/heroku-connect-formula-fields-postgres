@@ -64,8 +64,7 @@ Tested (in rolled-back transactions): parent rename, moving a contact to another
 deleting a contact, inserting a new account and contact, a two-level join, and the time refresh.
 Not tested against a live Heroku Connect sync; the triggers fire for any session that
 writes the tables, but a session using `session_replication_role = replica` would skip them.
-A formula that reads child records (roll-up) needs a trigger on the child table; add the
-child table as a dep and join to it.
+Not supported: formulas that read child records (roll-ups). They would need a different trigger design.
 
 ## Sample output
 See [docs/sample-output.md](docs/sample-output.md).
