@@ -28,6 +28,9 @@ On the demo org, `verify.sh` shows the contact whose account was renamed to
 "Pyramid Construction RENAMED" still carries the old name in `acct_name_f__c`,
 while `contact_calc` returns the new one.
 
+## Sample output
+See [docs/sample-output.md](docs/sample-output.md).
+
 ## Limits
 - Formulas must be reproduced in SQL. Complex formulas (VLOOKUP, ISPICKVAL, rollups)
   need care, and drift if the Salesforce formula changes.
