@@ -89,7 +89,7 @@ for `TODAY()` formulas; `NOW()` formulas in minutes are not practical this way).
 ## Option 4: calculation service (Metadata API + get formula fields + calculate)
 `service/` reads the formula definitions from Salesforce (Metadata API), then calculates them in
 Postgres on request, so any formula is handled from its definition instead of hand-written SQL.
-See [service/README.md](service/README.md). On the demo org its `/verify` call flagged the renamed
+See [service/README.md](service/README.md) and the [sample output](docs/service-sample-output.md). On the demo org its `/verify` call flagged the renamed
 account's stale cross-object value and the stale time-dependent values.
 
 ## Sample output
