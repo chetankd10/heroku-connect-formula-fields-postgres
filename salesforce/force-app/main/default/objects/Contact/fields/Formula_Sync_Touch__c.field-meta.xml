@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Formula_Sync_Touch__c</fullName>
+    <label>Formula Sync Touch</label>
+    <description>Set by FormulaSyncTouchBatch so SystemModstamp changes and Heroku Connect re-syncs formula fields. Does not need to be mapped in Heroku Connect.</description>
+    <type>DateTime</type>
+    <required>false</required>
+</CustomField>

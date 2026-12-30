@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Formula Sync Touch</label>
+    <description>Read/edit access to Formula_Sync_Touch__c on Contact.</description>
+    <hasActivationRequired>false</hasActivationRequired>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>Contact.Formula_Sync_Touch__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+</PermissionSet>

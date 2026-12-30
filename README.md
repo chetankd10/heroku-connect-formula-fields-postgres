@@ -66,6 +66,26 @@ Not tested against a live Heroku Connect sync; the triggers fire for any session
 writes the tables, but a session using `session_replication_role = replica` would skip them.
 Not supported: formulas that read child records (roll-ups). They would need a different trigger design.
 
+## Option 3: Salesforce scheduled Apex (Option B in the draft)
+For formulas that must come from Salesforce itself. `salesforce/` is an SFDX project with:
+- `Formula_Sync_Touch__c`: a DateTime field on Contact (plus the `Formula_Sync_Touch` permission set).
+- `FormulaSyncTouchBatch`: a batch and schedulable class that writes the current time to that field.
+  The write bumps `SystemModstamp`, so Heroku Connect re-syncs the record with fresh formula values.
+  The touch field does not need to be mapped.
+
+```
+cd salesforce
+sf project deploy start -o <org> --test-level RunSpecifiedTests --tests FormulaSyncTouchBatchTest
+```
+Then in anonymous Apex, daily at 01:00, only recent contacts:
+```apex
+FormulaSyncTouchBatch.schedule('Contact', 'CreatedDate = LAST_N_DAYS:90', 'Formula_Sync_Touch__c', '0 0 1 * * ?');
+```
+The same class works for other objects: pass the object name and a touch field on it.
+Costs: one DML per touched record, Contact triggers and flows run on each touch, and Heroku
+Connect syncs every touched record. Values are only as fresh as the schedule (daily is enough
+for `TODAY()` formulas; `NOW()` formulas in minutes are not practical this way).
+
 ## Sample output
 See [docs/sample-output.md](docs/sample-output.md).
 
