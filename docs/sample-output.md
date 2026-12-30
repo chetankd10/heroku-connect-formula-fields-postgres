@@ -1,6 +1,6 @@
 # Sample verify.sh output
 
-Run against `chetan-onb-heroku-connect` on 2026-12-30.
+Run against the demo app on 2026-12-30.
 
 ```
 --- Cross-object: contacts whose synced Account name is stale

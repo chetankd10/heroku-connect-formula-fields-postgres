@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shows stale Heroku Connect formula values vs live Postgres values.
 set -euo pipefail
-APP="${1:-chetan-onb-heroku-connect}"
+APP=""
 DB="$(heroku config:get DATABASE_URL -a "$APP")"
 psql "$DB" <<'SQL'
 \echo '--- Cross-object: contacts whose synced Account name is stale'

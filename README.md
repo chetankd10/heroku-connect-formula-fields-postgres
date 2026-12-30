@@ -24,7 +24,7 @@ Views are computed per query, so there is nothing to refresh or schedule.
 scripts/apply.sh [app]    # default app: chetan-onb-heroku-connect
 scripts/verify.sh [app]
 ```
-On the demo org, `verify.sh` shows the contact whose account was renamed to
+On the demo app, `verify.sh` shows the contact whose account was renamed to
 "Pyramid Construction RENAMED" still carries the old name in `acct_name_f__c`,
 while `contact_calc` returns the new one.
 
