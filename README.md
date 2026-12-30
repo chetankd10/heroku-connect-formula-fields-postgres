@@ -62,7 +62,7 @@ scripts/
   refresh.sh <app>          Recalculate time-dependent formulas (Option 2)
 salesforce/                 Option 3: SFDX project (field, permission set, Apex)
 service/                    Option 4: Node service (see service/README.md)
-loadtest/                   1000-record load test (seed, cleanup, results)
+loadtest/                   Load test: run.sh, seed.sql, checks.sql, cleanup.sql, results
 docs/
   sample-output.md          Output of scripts/verify.sh
   service-sample-output.md  Output of the service's APIs
@@ -211,7 +211,7 @@ stale account name, and the synced minutes values are 3 hours old. 20 accounts a
 | Option 4 `/calculate` for 1000 IDs x 3 formulas | 3.2 s |
 | Option 4 results vs Option 2 stored tables | 0 differing rows |
 
-Timings include about 250 ms of network round trip per statement. Run it with `loadtest/seed.sql`, then your checks, then `loadtest/cleanup.sql`.
+Timings include about 250 ms of network round trip per statement. Run the whole test, cleanup included, with `loadtest/run.sh <heroku-app> <sf-cli-org-alias> [contacts] [accounts]`, for example `loadtest/run.sh my-app my-org 10000 1000`. It seeds, runs the SQL checks (`checks.sql`), starts the service and checks it, then removes the test rows even if a step fails.
 At 10,000 contacts (1000 accounts, 200 renamed) every check also passed: stored tables 0 wrong, trigger updated 2000 of 2000 children in 1.0 s, time refresh of 10,041 rows in 0.4 s, service `/verify` in 4.2 s and `/calculate` for 10,000 IDs in 6.0 s, with 0 differences between the service and the stored tables. Details and the arithmetic behind the stale counts are in [loadtest/README.md](loadtest/README.md).
 It is not a live Heroku Connect sync and wasn't compared against Salesforce's own values.
 

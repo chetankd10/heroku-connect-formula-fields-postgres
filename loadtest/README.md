@@ -6,6 +6,12 @@
 
 Seeded "synced" values: every 10th contact has a stale account name, and the minutes values are 3 hours old.
 
+Run everything (seed, checks, service, cleanup) with:
+```
+loadtest/run.sh <heroku-app> <sf-cli-org-alias> [contacts=1000] [accounts=100]
+```
+`checks.sql` holds the SQL checks and prints the expected values next to the results. Cleanup runs on exit, even if a step fails.
+
 Results (demo database, ~250 ms network round trip per statement):
 
 | Check | Result |
