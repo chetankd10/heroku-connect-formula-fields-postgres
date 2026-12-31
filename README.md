@@ -31,6 +31,10 @@ Heroku Connect decides what to sync by polling `SystemModstamp`. A formula field
 | Same-object | `Account.Name_Len_F__c` = `LEN(Name)` | Usually syncs fine, because editing the record bumps `SystemModstamp`. |
 | Time-dependent | `Contact.Age_Days_F__c` = `TODAY() - DATEVALUE(CreatedDate)` | Time passes but no record changes. |
 
+**Reference:** Heroku documents the cross-object case in
+[Cross-Object Formula and Roll-Up Summary Fields](https://devcenter.heroku.com/articles/heroku-connect-database-tables#cross-object-formula-and-roll-up-summary-fields).
+It says that changes to a formula driven by a parent object don't update the child's `SystemModStamp`, so Heroku Connect doesn't synchronize the child. Its example is the one reproduced here: a `Contact` formula that reads `Account.Name`, where renaming the account never updates the stored contact value. The same page says roll-up summary fields do sync, eventually (Salesforce can take up to 30 minutes to calculate them), and links to Heroku's help article on [calculated fields that aren't syncing](https://help.heroku.com/0YVA2DRW/why-are-calculated-fields-not-syncable-in-heroku-connect). The live test below reproduced the cross-object behaviour with a real Salesforce change.
+
 The demo org's fourth formula, `Contact.Mins_Since_Created_F__c` = `ROUND((NOW() - CreatedDate) * 1440, 0)`, is time-dependent as well.
 
 ## Options at a glance
@@ -300,7 +304,7 @@ psql "$DATABASE_URL" -v csv=$PWD/sf_formulas.csv -f loadtest/sf_compare.sql
 - **Postgres only (Options 1, 2 and 4):** Salesforce screens and reports still show Salesforce's own value. If the value must be written back into Salesforce, use Option 3.
 - **Your application has to read the new values:** the mapped formula columns stay stale. Read from the views, the stored tables or the service.
 - **Formulas are re-implemented:** in Options 1 and 2 the SQL is written by hand and can drift from the Salesforce formula. Option 4 reads the formula text, so it follows changes after the next metadata sync.
-- **Unsupported formulas:** roll-ups and formulas that read child records are not supported in Options 2 and 4. Option 4 also rejects functions it doesn't translate, such as `IMAGE`.
+- **Unsupported formulas:** roll-ups and formulas that read child records are not calculated by Options 2 and 4. Roll-up summary fields do sync through Heroku Connect on their own, eventually, so they don't need these options (see the Heroku reference above). Option 4 also rejects functions it doesn't translate, such as `IMAGE`.
 - **Time zones:** Heroku Connect stores timestamps in UTC and the SQL uses UTC. Salesforce's `TODAY()` uses the user's time zone, so a day count can differ by one day near midnight.
 - **Freshness depends on the sync:** a calculation can only use what Heroku Connect has already synced. A parent changed in Salesforce but not yet synced still shows the old value.
 - **Time-dependent values:** they are only as fresh as the schedule in Options 2 and 3. Option 1 and Option 4 calculate at request time.
