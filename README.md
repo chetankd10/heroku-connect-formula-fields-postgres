@@ -304,3 +304,6 @@ For Option 3, delete the two Apex classes, the permission set and `Formula_Sync_
 | Metadata sync fails | Check the Salesforce login (`sf org list`) or `SF_ACCESS_TOKEN` and `SF_INSTANCE_URL`. |
 | A formula shows `supported: false` | It uses a function or relationship the compiler can't translate. The reason is in `unsupported`. |
 | Option 3 dry-run tests fail on `Formula_Sync_Touch__c` | Deploy the field first, then run the tests. |
+
+## License
+MIT, see [LICENSE](LICENSE). This is a proof of concept tested on a demo org, provided as is.
