@@ -8,6 +8,7 @@ This repo contains four ways to do it, from a few SQL views to a service that re
 - [The problem](#the-problem)
 - [Options at a glance](#options-at-a-glance)
 - [Options compared in detail](#options-compared-in-detail)
+- [Objects and columns used](#objects-and-columns-used)
 - [Repo layout](#repo-layout)
 - [Prerequisites](#prerequisites)
 - [Option 1: views](#option-1-views-always-fresh-nothing-stored)
@@ -73,6 +74,27 @@ flowchart LR
 | **Known caveat** | Minutes value isn't rounded like the org's formula | Same, plus the `fc_*` triggers are skipped by sessions using `session_replication_role = replica` | Not deployed; the dry-run deploy passed 2 of 4 tests | Hosting and auth for the service are yours to set up |
 | **Test status** | Demo org, load tests (1000 / 10,000), live Salesforce test | Same | Dry run only | 10 unit tests, demo org, load tests, live Salesforce test |
 | **Best for** | Reports and quick fixes | Apps that need real, indexed columns | Values that must come from Salesforce itself | Many formulas, or formulas that change often |
+
+## Objects and columns used
+What each option reads and what it writes. "Mapped tables" means the `salesforce.*` tables that Heroku Connect keeps in sync.
+
+| | Reads | Writes |
+|---|---|---|
+| **1. Views** | `salesforce.account`: `sfid`, `name`, `isdeleted`. `salesforce.contact`: `sfid`, `lastname`, `accountid`, `createddate`, `isdeleted`, and the synced `acct_name_f__c`, `age_days_f__c`, `mins_since_created_f__c` (drift view only). | Nothing. It creates the views `formula_calc.account_calc`, `contact_calc` and `contact_drift`. |
+| **2. Stored tables** | The mapped `account` and `contact` tables, plus the config tables `formula_object`, `formula_dep`, `formula_def`. | `formula_calc.account_formula` and `formula_calc.contact_formula`, each with `row_id`, `sfid`, `calculated_at` and one column per formula. Triggers on the mapped tables fire these writes. The mapped tables themselves are never changed. |
+| **3. Scheduled Apex** | Records of the object you pass in, filtered by your `WHERE` clause. | The touch field you name (the repo includes `Contact.Formula_Sync_Touch__c`). That bumps `SystemModstamp`, so Heroku Connect re-syncs the record and updates the normal synced columns. |
+| **4. Service** | The mapped tables for data. Salesforce's Metadata, Tooling and describe APIs for formula text and field relationships. | `formula_calc.sf_field` and `formula_calc.sf_formula` only. It writes nothing to the mapped tables and nothing to Salesforce. |
+
+Formulas in the demo org:
+
+| Formula | Object | Type | Source fields |
+|---|---|---|---|
+| `Acct_Name_F__c` | Contact | Cross-object | `Account.Name`, joined through `Contact.AccountId` |
+| `Name_Len_F__c` | Account | Same-object | `Account.Name` |
+| `Age_Days_F__c` | Contact | Time-dependent | `CreatedDate` and today's date |
+| `Mins_Since_Created_F__c` | Contact | Time-dependent | `CreatedDate` and the current time |
+
+Only Option 3 changes anything in Salesforce, and only the touch field. Nothing here writes to a formula field, which is read-only in Salesforce.
 
 ## Repo layout
 ```
