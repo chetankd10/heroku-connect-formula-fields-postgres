@@ -7,6 +7,7 @@ This repo contains four ways to do it, from a few SQL views to a service that re
 ## Contents
 - [The problem](#the-problem)
 - [Options at a glance](#options-at-a-glance)
+- [Options compared in detail](#options-compared-in-detail)
 - [Repo layout](#repo-layout)
 - [Prerequisites](#prerequisites)
 - [Option 1: views](#option-1-views-always-fresh-nothing-stored)
@@ -50,6 +51,28 @@ flowchart LR
   SF -- Metadata API: formula text --> S
   A[Option 3: scheduled Apex] -- touches records --> SF
 ```
+
+## Options compared in detail
+| | 1. Views | 2. Stored tables | 3. Scheduled Apex | 4. Service |
+|---|---|---|---|---|
+| **Files** | `sql/01_formula_views.sql` | `sql/02_stored_formulas.sql`, `03_demo_config.sql` | `salesforce/` | `service/` |
+| **How it works** | Views recalculate each formula when read | Triggers keep result tables current; a scheduled function refreshes time formulas | A batch job updates a dummy field so `SystemModstamp` changes and Heroku Connect re-syncs the real value | Reads formula text from the Metadata API, compiles it to SQL, calculates from Postgres |
+| **Where the result lives** | Nowhere; computed per query | `formula_calc.<object>_formula` tables | The normal synced `salesforce` columns | Returned by the API, not stored |
+| **Main `salesforce.*` tables updated?** | No | No | Yes, by Heroku Connect's own sync | No |
+| **Writes back to Salesforce?** | No | No | Only the dummy touch field | No |
+| **Cross-object formulas** | Yes | Yes: a parent change updates every child at once | Yes, once the child is touched | Yes |
+| **Same-object formulas** | Yes | Yes | Yes | Yes |
+| **Time-dependent (`TODAY()`/`NOW()`)** | Yes, always current | Yes, via `refresh_time_formulas()` on a schedule | Yes, at each job run | Yes, calculated per request |
+| **Freshness** | Always | On write, plus your refresh schedule | At each job run, plus the sync delay | Per request |
+| **Adding a formula** | Edit the view SQL | Add a row to `formula_def` and call `install()` | Nothing, if the object is already covered by the job | None: definitions are read from Salesforce |
+| **Indexable / joinable columns** | No (computed on read) | Yes | Yes | No |
+| **Changes in Salesforce** | None | None | New field, permission set, 2 Apex classes | None (read-only API access) |
+| **Extra infrastructure** | None | A scheduler for the refresh | None | A hosted Node service |
+| **Cost and limits** | Query time grows with data | Extra storage and write cost on each update | Apex limits, API calls, extra sync traffic | One metadata sync a day; calculation reads Postgres only |
+| **Not supported** | Formulas you haven't written by hand | Same | Nothing beyond Salesforce's own limits | Roll-ups, `IMAGE`, `VLOOKUP` and other unsupported functions are reported, not calculated |
+| **Known caveat** | Minutes value isn't rounded like the org's formula | Same, plus the `fc_*` triggers are skipped by sessions using `session_replication_role = replica` | Not deployed; the dry-run deploy passed 2 of 4 tests | Hosting and auth for the service are yours to set up |
+| **Test status** | Demo org, load tests (1000 / 10,000), live Salesforce test | Same | Dry run only | 10 unit tests, demo org, load tests, live Salesforce test |
+| **Best for** | Reports and quick fixes | Apps that need real, indexed columns | Values that must come from Salesforce itself | Many formulas, or formulas that change often |
 
 ## Repo layout
 ```
